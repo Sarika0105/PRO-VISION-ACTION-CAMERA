@@ -1,0 +1,159 @@
+// turn on debug messages
+#define VERBOSE
+
+#include "EloquentSurveillance.h"
+#include "TelegramChat.h"
+
+#define WIFI_SSID "DARKMATTER"
+#define WIFI_PASS "xxxxxxxxxx"
+
+#define USER_TOKEN "vxQ3IAW3JAisAXul7tcc9UOjx60Bxxxx"
+#define DEVICE_TOKEN "UnsaA0bYOaklxxxx"
+
+#define BOT_TOKEN "5382193647:AAHjstcfcEkQKH2ocop-l3L55Y7lssxxaxx"
+#define CHAT_ID 5743309xxx
+
+/**
+ * @brief Encapsulates the entire surveillance system logic.
+ */
+class SurveillanceSystem {
+private:
+    EloquentSurveillance::Motion motion;
+    EloquentSurveillance::Dashboard dashboard;
+    EloquentSurveillance::TelegramChat chat;
+
+    // Camera and WiFi are global objects provided by EloquentSurveillance
+    // We can use them directly or pass them to the class if they were local.
+    // For now, assume they are globally accessible or can be passed as references.
+
+public:
+    /**
+     * @brief Constructor for the SurveillanceSystem.
+     * Initializes dashboard and chat with tokens.
+     */
+    SurveillanceSystem() :
+        dashboard(USER_TOKEN, DEVICE_TOKEN),
+        chat(BOT_TOKEN, CHAT_ID)
+    {
+        // No explicit initialization of motion here, as it's default-constructible
+        // Configuration happens in configureMotionDetector()
+    }
+
+    /**
+     * @brief Configures the camera settings.
+     */
+    void configureCamera() {
+        camera.aithinker();
+        camera.vga();
+        camera.highQuality();
+        debug("INFO", "Camera configured.");
+    }
+
+    /**
+     * @brief Configures the motion detector settings.
+     */
+    void configureMotionDetector() {
+        motion.setMinChanges(0.1);
+        motion.setMinPixelDiff(10);
+        motion.setMinSizeDiff(0.05);
+        motion.debounce(10000L); // 10 seconds debounce
+        debug("INFO", "Motion detector configured.");
+    }
+
+    /**
+     * @brief Initializes the camera hardware.
+     * Retries until successful.
+     */
+    void initializeCameraHardware() {
+        debug("INFO", "Initializing camera hardware...");
+        while (!camera.begin()) {
+            debug("ERROR", camera.getErrorMessage());
+            delay(1000); // Add a delay before retrying
+        }
+        debug("SUCCESS", "Camera hardware initialized.");
+    }
+
+    /**
+     * @brief Connects to WiFi network.
+     * Retries until successful.
+     */
+    void connectToWiFi() {
+        debug("INFO", "Connecting to WiFi...");
+        while (!wifi.connect(WIFI_SSID, WIFI_PASS)) {
+            debug("ERROR", wifi.getErrorMessage());
+            delay(1000); // Add a delay before retrying
+        }
+        debug("SUCCESS", "WiFi connected.");
+    }
+
+    /**
+     * @brief Performs all necessary setup actions for the surveillance system.
+     */
+    void init() {
+        Serial.begin(115200);
+        delay(3000);
+        debug("INFO", "System Initialization Started.");
+
+        configureCamera();
+        configureMotionDetector();
+        initializeCameraHardware();
+        connectToWiFi();
+
+        debug("SUCCESS", "System Initialization Complete.");
+    }
+
+    /**
+     * @brief The main loop logic for the surveillance system.
+     * This function should be called repeatedly.
+     */
+    void run() {
+        if (!camera.capture()) {
+            debug("ERROR", camera.getErrorMessage());
+            return;
+        }
+
+        if (motion.update()) { // motion.update() returns true if a new base frame is set or if debounce allows check
+            if (motion.detect()) {
+                debug("INFO", String("Motion detected in ") + motion.getExecutionTimeInMicros() + " us");
+
+                bool messageResponse = chat.sendMessage("Motion detected");
+                debug("TELEGRAM MSG", messageResponse ? "OK" : "ERR");
+
+                // Uncomment Below lines to send photo along with the notification in telegram
+                // bool photoResponse = chat.sendPhoto();
+                // debug("TELEGRAM PHOTO", photoResponse ? "OK" : "ERR");
+
+                // Upload frames to dashboard only after motion is detected
+                if (dashboard.sendMany(5)) {
+                    debug("SUCCESS", "Frames uploaded to dashboard");
+                } else {
+                    debug("ERROR", "Dashboard upload error");
+                }
+            }
+        }
+        // If no motion is detected or debounce is active, simply return
+        // No need for a second !motion.detect() check as the original code had it.
+        // The original code's second !motion.detect() would prematurely exit if motion was NOT detected,
+        // which seems counter-intuitive for the dashboard upload.
+        // The current logic ensures dashboard upload only happens IF motion.detect() is true.
+    }
+};
+
+// Global instance of the surveillance system
+SurveillanceSystem surveillance;
+
+/**
+ * @brief Arduino setup function.
+ * Called once at the beginning.
+ */
+void setup() {
+    surveillance.init();
+}
+
+/**
+ * @brief Arduino loop function.
+ * Called repeatedly after setup.
+ */
+void loop() {
+    surveillance.run();
+}
